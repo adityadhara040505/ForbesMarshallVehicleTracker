@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Replace with your actual Google Maps API key from https://console.cloud.google.com/ -->
+    <string name="google_maps_key">AIzaSyDummyKeyForTesting_Replace_With_Your_Real_Key</string>
+</resources>
+

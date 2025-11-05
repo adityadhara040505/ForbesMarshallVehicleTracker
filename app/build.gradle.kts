@@ -5,9 +5,7 @@ plugins {
 
 android {
     namespace = "com.example.forbesmarshallvehicletracker"
-    compileSdk {
-        version = release(36)
-    }
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.example.forbesmarshallvehicletracker"
@@ -48,7 +46,9 @@ dependencies {
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
 
-    // Google Maps and Location (updated to recent stable versions)
-    implementation("com.google.android.gms:play-services-maps:19.2.0")
+    // OpenStreetMap (osmdroid) - Free map library
+    implementation("org.osmdroid:osmdroid-android:6.1.20")
+
+    // Location services (for GPS)
     implementation("com.google.android.gms:play-services-location:21.3.0")
 }

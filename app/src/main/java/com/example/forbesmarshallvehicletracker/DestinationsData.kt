@@ -1,6 +1,10 @@
 package com.example.forbesmarshallvehicletracker
 
-import com.google.android.gms.maps.model.LatLng
+// Simple data class for coordinates (no Google Maps needed)
+data class LatLng(
+    val latitude: Double,
+    val longitude: Double
+)
 
 data class Destination(
     val name: String,

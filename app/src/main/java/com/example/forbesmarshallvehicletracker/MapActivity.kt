@@ -9,23 +9,30 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.google.android.gms.location.LocationServices
-import com.google.android.gms.maps.CameraUpdateFactory
-import com.google.android.gms.maps.GoogleMap
-import com.google.android.gms.maps.OnMapReadyCallback
-import com.google.android.gms.maps.SupportMapFragment
-import com.google.android.gms.maps.model.LatLng
-import com.google.android.gms.maps.model.MarkerOptions
-import com.google.android.gms.maps.model.PolylineOptions
+import org.osmdroid.api.IMapController
+import org.osmdroid.config.Configuration
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.util.GeoPoint
+import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.ItemizedIconOverlay
+import org.osmdroid.views.overlay.OverlayItem
+import org.osmdroid.views.overlay.Polyline
+import android.graphics.Color
 
-class MapActivity : AppCompatActivity(), OnMapReadyCallback {
+class MapActivity : AppCompatActivity() {
 
-    private lateinit var googleMap: GoogleMap
+    private lateinit var mapView: MapView
+    private lateinit var mapController: IMapController
     private val LOCATION_REQUEST_CODE = 2001
-    private var destLatLng: LatLng? = null
+    private var destLatLng: GeoPoint? = null
     private var destName: String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // Initialize OSMDroid before setContentView
+        Configuration.getInstance().load(this, getSharedPreferences("osmdroid", 0))
+
         setContentView(R.layout.activity_map)
 
         // Get destination from intent
@@ -34,27 +41,21 @@ class MapActivity : AppCompatActivity(), OnMapReadyCallback {
         destName = intent?.getStringExtra("dest_name") ?: "Destination"
 
         if (destLat != 0.0 && destLng != 0.0) {
-            destLatLng = LatLng(destLat, destLng)
+            destLatLng = GeoPoint(destLat, destLng)
         }
 
         // Display destination info
         val txt = findViewById<TextView>(R.id.map_destination)
         txt.text = getString(R.string.destination_format, destName)
 
-        // Get map fragment
-        val mapFragment = supportFragmentManager.findFragmentById(R.id.map_fragment) as? SupportMapFragment
-        if (mapFragment != null) {
-            mapFragment.getMapAsync(this)
-        } else {
-            Toast.makeText(this, "Map fragment not found", Toast.LENGTH_SHORT).show()
-        }
-    }
+        // Initialize map
+        mapView = findViewById(R.id.map_view)
+        mapView.setTileSource(TileSourceFactory.MAPNIK)
+        mapView.setMultiTouchControls(true)
+        mapController = mapView.controller
+        mapController.setZoom(15.0)
 
-    override fun onMapReady(map: GoogleMap) {
-        googleMap = map
-        googleMap.mapType = GoogleMap.MAP_TYPE_NORMAL
-
-        // Request location permission if needed
+        // Request permission and show map
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
             != PackageManager.PERMISSION_GRANTED) {
             ActivityCompat.requestPermissions(
@@ -62,66 +63,74 @@ class MapActivity : AppCompatActivity(), OnMapReadyCallback {
                 arrayOf(Manifest.permission.ACCESS_FINE_LOCATION),
                 LOCATION_REQUEST_CODE
             )
-            return
+        } else {
+            showMapWithRoute()
         }
+    }
 
-        // Enable my location layer
-        googleMap.isMyLocationEnabled = true
-        googleMap.uiSettings.isMyLocationButtonEnabled = true
-
-        // Get current location
+    private fun showMapWithRoute() {
         val fused = LocationServices.getFusedLocationProviderClient(this)
-        fused.lastLocation.addOnSuccessListener { location ->
-            if (location != null && destLatLng != null) {
-                val currentLatLng = LatLng(location.latitude, location.longitude)
+        try {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED) {
+                fused.lastLocation.addOnSuccessListener { location ->
+                    if (location != null && destLatLng != null) {
+                        val currentGeoPoint = GeoPoint(location.latitude, location.longitude)
 
-                // Add marker for current location
-                googleMap.addMarker(
-                    MarkerOptions()
-                        .position(currentLatLng)
-                        .title("📍 You are here")
-                        .snippet("Current Location")
-                )
+                        // Create overlay items (markers)
+                        val items = arrayListOf<OverlayItem>()
+                        items.add(OverlayItem("📍 You", "Current Location", currentGeoPoint))
+                        items.add(OverlayItem("🎯 $destName", "Destination", destLatLng!!))
 
-                // Add marker for destination
-                googleMap.addMarker(
-                    MarkerOptions()
-                        .position(destLatLng!!)
-                        .title("🎯 $destName")
-                        .snippet("Your destination")
-                )
+                        // Add markers to map
+                        val overlay = ItemizedIconOverlay(items, object : ItemizedIconOverlay.OnItemGestureListener<OverlayItem> {
+                            override fun onItemSingleTapUp(index: Int, item: OverlayItem?): Boolean = true
+                            override fun onItemLongPress(index: Int, item: OverlayItem?): Boolean = true
+                        }, this)
+                        mapView.overlays.add(overlay)
 
-                // Draw polyline between current and destination
-                val polylineOptions = PolylineOptions()
-                    .add(currentLatLng)
-                    .add(destLatLng!!)
-                    .color(android.graphics.Color.BLUE)
-                    .width(5f)
-                    .geodesic(true)
+                        // Draw route polyline
+                        val polyline = Polyline()
+                        polyline.addPoint(currentGeoPoint)
+                        polyline.addPoint(destLatLng!!)
+                        polyline.outlinePaint.color = Color.BLUE
+                        polyline.outlinePaint.strokeWidth = 5f
+                        mapView.overlays.add(polyline)
 
-                googleMap.addPolyline(polylineOptions)
+                        // Center map between both points
+                        val centerLat = (currentGeoPoint.latitude + destLatLng!!.latitude) / 2
+                        val centerLng = (currentGeoPoint.longitude + destLatLng!!.longitude) / 2
+                        val centerPoint = GeoPoint(centerLat, centerLng)
+                        mapController.setCenter(centerPoint)
+                        mapController.setZoom(13.0)
 
-                // Zoom to show both markers with padding
-                val bounds = com.google.android.gms.maps.model.LatLngBounds.builder()
-                    .include(currentLatLng)
-                    .include(destLatLng!!)
-                    .build()
+                        // Refresh map
+                        mapView.invalidate()
 
-                googleMap.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, 150))
-            } else if (destLatLng != null) {
-                // No current location, just center on destination
-                googleMap.addMarker(
-                    MarkerOptions()
-                        .position(destLatLng!!)
-                        .title("🎯 $destName")
-                )
-                googleMap.animateCamera(CameraUpdateFactory.newLatLngZoom(destLatLng!!, 15f))
-                Toast.makeText(this, "Could not get current location", Toast.LENGTH_SHORT).show()
-            } else {
-                Toast.makeText(this, "Destination not found", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, "Map loaded successfully!", Toast.LENGTH_SHORT).show()
+                    } else if (destLatLng != null) {
+                        // No current location, center on destination
+                        mapController.setCenter(destLatLng)
+                        mapController.setZoom(15.0)
+
+                        val item = OverlayItem("🎯 $destName", "Destination", destLatLng!!)
+                        val overlay = ItemizedIconOverlay(arrayListOf(item), object : ItemizedIconOverlay.OnItemGestureListener<OverlayItem> {
+                            override fun onItemSingleTapUp(index: Int, item: OverlayItem?): Boolean = true
+                            override fun onItemLongPress(index: Int, item: OverlayItem?): Boolean = true
+                        }, this)
+                        mapView.overlays.add(overlay)
+                        mapView.invalidate()
+
+                        Toast.makeText(this, "Could not get current location, showing destination only", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(this, "Destination not found", Toast.LENGTH_SHORT).show()
+                    }
+                }.addOnFailureListener {
+                    Toast.makeText(this, "Error getting location: ${it.message}", Toast.LENGTH_SHORT).show()
+                }
             }
-        }.addOnFailureListener { ex ->
-            Toast.makeText(this, "Error getting location: ${ex.message}", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -133,13 +142,20 @@ class MapActivity : AppCompatActivity(), OnMapReadyCallback {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == LOCATION_REQUEST_CODE && grantResults.isNotEmpty()) {
             if (grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                // Permission granted, refresh the map
-                if (::googleMap.isInitialized) {
-                    onMapReady(googleMap)
-                }
+                showMapWithRoute()
             } else {
-                Toast.makeText(this, "Location permission required to show map", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Location permission required", Toast.LENGTH_SHORT).show()
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        mapView.onResume()
+    }
+
+    override fun onPause() {
+        mapView.onPause()
+        super.onPause()
     }
 }
